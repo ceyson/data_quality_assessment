@@ -1,0 +1,29 @@
+[project]
+name = "auto_dq"
+version = "0.1.0"
+description = "Automated data quality framework for periodic tabular data."
+requires-python = ">=3.10"
+dependencies = [
+    "pyspark>=3.5",
+    "numpy>=1.24",
+    "pandas>=2.0",
+    "scikit-learn>=1.4",
+    "shap>=0.43",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0",
+]
+
+[build-system]
+requires = ["setuptools>=68.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+where = ["src", "demo"]
+include = ["auto_dq*", "demo*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src", "demo"]

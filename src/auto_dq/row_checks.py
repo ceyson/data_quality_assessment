@@ -106,6 +106,11 @@ def run_row_level_checks(
     """
     if not key_cols:
         raise ValueError("key_cols must be non-empty.")
+    if qtr_col in key_cols:
+        raise ValueError(
+            f"qtr_col '{qtr_col}' must not be included in key_cols. "
+            f"key_cols identifies entities; qtr_col identifies time periods."
+        )
     if qtr_col not in df.columns:
         raise ValueError(f"Quarter column '{qtr_col}' not found in df.")
     if not (0 < all_rows_changed_threshold <= 1.0):

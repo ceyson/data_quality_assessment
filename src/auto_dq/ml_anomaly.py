@@ -174,6 +174,12 @@ def train_isolation_forest(
     """
     from sklearn.ensemble import IsolationForest
 
+    if qtr_col in key_cols:
+        raise ValueError(
+            f"qtr_col '{qtr_col}' must not be included in key_cols. "
+            f"key_cols identifies entities; qtr_col identifies time periods."
+        )
+
     if features is None:
         features = _select_features(
             field_rule_candidate_df, key_cols, qtr_col, exclude_fields

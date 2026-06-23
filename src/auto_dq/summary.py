@@ -300,6 +300,11 @@ def build_key_completeness_report(
         - ``sparse_keys``: keys appearing in fewer than ``sparse_threshold``
           fraction of quarters.
     """
+    if qtr_col in key_cols:
+        raise ValueError(
+            f"qtr_col '{qtr_col}' must not be included in key_cols. "
+            f"key_cols identifies entities; qtr_col identifies time periods."
+        )
     if qtr_col not in df.columns:
         raise ValueError(f"Quarter column '{qtr_col}' not found in DataFrame")
     missing_keys = [k for k in key_cols if k not in df.columns]
