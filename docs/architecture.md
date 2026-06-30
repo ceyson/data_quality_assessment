@@ -61,7 +61,7 @@ generate_synthetic_data (demo)
 
 | Module | Purpose | Key Function(s) |
 |--------|---------|-----------------|
-| `profiler.py` | Column-level profiling (completeness, cardinality, distribution, string length). Accepts optional `columns` list to restrict to critical fields. | `profile_spark_df()` |
+| `profiler.py` | Column-level profiling (completeness, cardinality, distribution, string length). Accepts optional `columns` list to restrict to critical fields. Uses batched aggregation (`batch_size`) for wide tables and supports both exact and approximate distinct counts. | `profile_spark_df()` |
 | `historic.py` | Profile data period-by-period, optional Delta write | `build_historic_profile_table_to_delta()` |
 | `intuit_rules.py` | Aggregate historic profiles to derive boolean rule flags and statistical bounds | `build_field_rule_candidate_table()`, `collect_allowed_value_sets()` |
 | `rule_catalog.py` | Static catalog of all 36 rules with metadata | `get_rule_catalog()` |
@@ -70,7 +70,8 @@ generate_synthetic_data (demo)
 | `row_thresholds.py` | Derive empirical p95/p99 delta thresholds from matched-key transitions | `build_row_level_threshold_table()` |
 | `row_checks.py` | Evaluate row-level T-1→T0 regression and transition checks | `run_row_level_checks()` |
 | `psi_checks.py` | Population Stability Index per column | `compute_psi_per_column()` |
-| `ml_anomaly.py` | Train and score with Isolation Forest (z-score normalization, null imputation+flags, SHAP local interpretation). Accepts optional `features` list to restrict to critical columns. | `train_isolation_forest()`, `score_with_isolation_forest()` |
+| `ml_anomaly.py` | Train and score with Isolation Forest (z-score normalization, null imputation+flags, SHAP local interpretation). Accepts optional `features` list to restrict to critical columns. Enforces max feature count (default 500). | `train_isolation_forest()`, `score_with_isolation_forest()` |
+| `amendment_detection.py` | Detect retroactive changes in prior-quarter data by comparing current-run historic profiles against a stored baseline profile. Reports per-field, per-quarter metric changes. | `detect_profile_amendments()`, `summarize_amendments()` |
 | `summary.py` | Aggregate summaries, column health, historical context, key completeness | `build_run_summary()`, `build_column_health_summary()`, `build_historical_context()`, `build_key_completeness_report()` |
 
 ## Severity & Status
@@ -135,6 +136,7 @@ run_timestamp, run_id, source_label, dataset_label
 
 | Module | Purpose |
 |--------|---------|
-| `synthetic_data.py` | Generate realistic multi-period synthetic data for testing |
+| `synthetic_data.py` | Generate realistic multi-period synthetic data for testing. Supports a Spark-native path (rand + Box-Muller) for wide tables (>100 cols) to avoid py4j serialization overhead. |
 | `injector.py` | Inject controlled defects for regression testing |
-| `runner.py` | End-to-end orchestration of demo pipeline |
+| `runner.py` | End-to-end orchestration of demo pipeline. Uses `approx_count_distinct` and `batch_size=50` profiling for wide tables. |
+| `scaling_test.py` | Benchmark: measures per-step timings as history quarter count grows. Outputs `scaling_results.json`. |

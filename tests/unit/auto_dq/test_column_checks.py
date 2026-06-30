@@ -8,7 +8,7 @@ class TestRunAggregateProfileChecks:
     """Tests for run_aggregate_profile_checks."""
 
     def test_returns_dataframe(self, qa_profile_current_qtr, sample_rule_candidates):
-        from dq_checks.auto_dq.column_checks import run_aggregate_profile_checks
+        from auto_dq.column_checks import run_aggregate_profile_checks
 
         result = run_aggregate_profile_checks(
             qa_profile_df=qa_profile_current_qtr,
@@ -20,7 +20,7 @@ class TestRunAggregateProfileChecks:
         assert result.count() > 0
 
     def test_required_columns(self, qa_profile_current_qtr, sample_rule_candidates):
-        from dq_checks.auto_dq.column_checks import run_aggregate_profile_checks
+        from auto_dq.column_checks import run_aggregate_profile_checks
 
         result = run_aggregate_profile_checks(
             qa_profile_df=qa_profile_current_qtr,
@@ -39,7 +39,7 @@ class TestRunAggregateProfileChecks:
 
     def test_clean_data_no_fails(self, qa_profile_current_qtr, sample_rule_candidates):
         """Clean data should not produce FAIL results."""
-        from dq_checks.auto_dq.column_checks import run_aggregate_profile_checks
+        from auto_dq.column_checks import run_aggregate_profile_checks
 
         result = run_aggregate_profile_checks(
             qa_profile_df=qa_profile_current_qtr,
@@ -50,7 +50,7 @@ class TestRunAggregateProfileChecks:
         assert fails == 0
 
     def test_versioning_columns(self, qa_profile_current_qtr, sample_rule_candidates):
-        from dq_checks.auto_dq.column_checks import run_aggregate_profile_checks
+        from auto_dq.column_checks import run_aggregate_profile_checks
 
         result = run_aggregate_profile_checks(
             qa_profile_df=qa_profile_current_qtr,
@@ -64,7 +64,7 @@ class TestRunAggregateProfileChecks:
         assert "run_timestamp" in result.columns
 
     def test_tier_column_present(self, qa_profile_current_qtr, sample_rule_candidates):
-        from dq_checks.auto_dq.column_checks import run_aggregate_profile_checks
+        from auto_dq.column_checks import run_aggregate_profile_checks
 
         result = run_aggregate_profile_checks(
             qa_profile_df=qa_profile_current_qtr,
@@ -74,7 +74,7 @@ class TestRunAggregateProfileChecks:
         assert "tier" in result.columns
 
     def test_status_values(self, qa_profile_current_qtr, sample_rule_candidates):
-        from dq_checks.auto_dq.column_checks import run_aggregate_profile_checks
+        from auto_dq.column_checks import run_aggregate_profile_checks
 
         result = run_aggregate_profile_checks(
             qa_profile_df=qa_profile_current_qtr,
@@ -89,7 +89,7 @@ class TestRunAggregateProfileChecks:
         assert statuses.issubset({"FAIL", "WARN", "INFO", "PASS", "SKIP", "DISABLED"})
 
     def test_missing_qa_columns_raises(self, spark, sample_rule_candidates):
-        from dq_checks.auto_dq.column_checks import run_aggregate_profile_checks
+        from auto_dq.column_checks import run_aggregate_profile_checks
 
         bad_df = spark.createDataFrame(
             [("field_a", "string")], "field string, field_type string"
@@ -107,8 +107,8 @@ class TestCheckAllowedValues:
     def test_no_violations_on_clean_data(
         self, spark, sample_data, sample_rule_candidates
     ):
-        from dq_checks.auto_dq.intuit_rules import collect_allowed_value_sets
-        from dq_checks.auto_dq.column_checks import check_allowed_values
+        from auto_dq.intuit_rules import collect_allowed_value_sets
+        from auto_dq.column_checks import check_allowed_values
 
         avs = collect_allowed_value_sets(
             df=sample_data,

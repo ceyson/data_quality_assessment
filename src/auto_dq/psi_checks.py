@@ -27,6 +27,7 @@ def compute_psi_per_column(
     psi_fail_threshold: float = 0.25,
     min_baseline_count: int = 100,
     epsilon: float = 1e-6,
+    include_passed: bool = False,
     current_qtr: Optional[object] = None,
     run_id: Optional[str] = None,
     source_label: Optional[str] = None,
@@ -260,6 +261,9 @@ def compute_psi_per_column(
         result = result.withColumn("source_label", F.lit(source_label))
     if dataset_label is not None:
         result = result.withColumn("dataset_label", F.lit(dataset_label))
+
+    if not include_passed:
+        result = result.filter(F.col("status") != "PASS")
 
     logger.info("PSI computed for %d columns", len(shared_numeric))
     return result

@@ -63,7 +63,7 @@ class TestProfileSparkDf:
         assert out_of_range == 0
 
     def test_subset_columns(self, spark, sample_data):
-        from dq_checks.auto_dq.profiler import profile_spark_df
+        from auto_dq.profiler import profile_spark_df
 
         result = profile_spark_df(
             df=sample_data,

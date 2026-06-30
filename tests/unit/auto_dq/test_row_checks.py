@@ -8,7 +8,7 @@ class TestRunRowLevelChecks:
     """Tests for run_row_level_checks."""
 
     def test_returns_dataframe(self, sample_data, sample_rule_candidates):
-        from dq_checks.auto_dq.row_checks import run_row_level_checks
+        from auto_dq.row_checks import run_row_level_checks
 
         result = run_row_level_checks(
             df=sample_data,
@@ -20,7 +20,7 @@ class TestRunRowLevelChecks:
         assert result.count() > 0
 
     def test_required_columns(self, sample_data, sample_rule_candidates):
-        from dq_checks.auto_dq.row_checks import run_row_level_checks
+        from auto_dq.row_checks import run_row_level_checks
 
         result = run_row_level_checks(
             df=sample_data,
@@ -43,7 +43,7 @@ class TestRunRowLevelChecks:
 
     def test_clean_data_no_fails(self, sample_data, sample_rule_candidates):
         """Clean data with stable keys should not produce FAIL results."""
-        from dq_checks.auto_dq.row_checks import run_row_level_checks
+        from auto_dq.row_checks import run_row_level_checks
 
         result = run_row_level_checks(
             df=sample_data,
@@ -56,7 +56,7 @@ class TestRunRowLevelChecks:
 
     def test_detects_injected_nulls(self, defected_data, sample_rule_candidates):
         """Defected data should produce present_to_null failures."""
-        from dq_checks.auto_dq.row_checks import run_row_level_checks
+        from auto_dq.row_checks import run_row_level_checks
 
         result = run_row_level_checks(
             df=defected_data,
@@ -71,7 +71,7 @@ class TestRunRowLevelChecks:
         assert ptn > 0
 
     def test_versioning_columns(self, sample_data, sample_rule_candidates):
-        from dq_checks.auto_dq.row_checks import run_row_level_checks
+        from auto_dq.row_checks import run_row_level_checks
 
         result = run_row_level_checks(
             df=sample_data,
@@ -86,7 +86,7 @@ class TestRunRowLevelChecks:
         assert "run_timestamp" in result.columns
 
     def test_tier_column(self, sample_data, sample_rule_candidates):
-        from dq_checks.auto_dq.row_checks import run_row_level_checks
+        from auto_dq.row_checks import run_row_level_checks
 
         result = run_row_level_checks(
             df=sample_data,
@@ -99,7 +99,7 @@ class TestRunRowLevelChecks:
 
     def test_auto_detect_quarters(self, sample_data, sample_rule_candidates):
         """Should auto-detect current_qtr=2024Q4 and prior_qtr=2024Q3."""
-        from dq_checks.auto_dq.row_checks import run_row_level_checks
+        from auto_dq.row_checks import run_row_level_checks
 
         result = run_row_level_checks(
             df=sample_data,
@@ -115,7 +115,7 @@ class TestRunRowLevelChecks:
         assert "2024Q4" in qtrs
 
     def test_empty_key_cols_raises(self, sample_data, sample_rule_candidates):
-        from dq_checks.auto_dq.row_checks import run_row_level_checks
+        from auto_dq.row_checks import run_row_level_checks
 
         with pytest.raises(ValueError, match="key_cols must be non-empty"):
             run_row_level_checks(

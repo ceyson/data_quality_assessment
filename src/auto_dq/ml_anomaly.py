@@ -105,6 +105,12 @@ def _build_zscore_params(
     return params
 
 
+# Maximum number of features IsolationForest should operate on.
+# Beyond this, detection quality degrades due to feature masking
+# (each tree only selects ~8 random splits out of 2×N columns).
+_MAX_IFOREST_FEATURES = 500
+
+
 def train_isolation_forest(
     df: DataFrame,
     key_cols: list[str],
@@ -112,6 +118,7 @@ def train_isolation_forest(
     field_rule_candidate_df: DataFrame,
     features: Optional[list[str]] = None,
     exclude_fields: Optional[list[str]] = None,
+    max_feature_count: int = _MAX_IFOREST_FEATURES,
     n_estimators: int = 100,
     max_samples: str = "auto",
     contamination: str | float = "auto",
@@ -140,11 +147,18 @@ def train_isolation_forest(
     features : list[str] | None
         Explicit feature list to restrict the model to critical columns.
         If None, auto-selected from rule candidates (all eligible numeric
-        fields). Pass a curated list to focus detection on policy-relevant
-        or high-priority fields.
+        fields). **Strongly recommended** to pass a curated list of
+        critical/policy-relevant columns rather than relying on
+        auto-selection, especially when the full feature set exceeds
+        several hundred columns.
     exclude_fields : list[str] | None
         Fields to exclude from auto-selection. Ignored if ``features``
         is provided explicitly.
+    max_feature_count : int
+        Maximum allowed features (default 500). Raises ``ValueError``
+        if the selected feature set exceeds this. IsolationForest
+        detection quality degrades significantly beyond ~500 features
+        due to feature masking — see ml_methodology.md for details.
     n_estimators : int
         Number of trees in the forest.
     max_samples : str | int
@@ -188,6 +202,15 @@ def train_isolation_forest(
     if not features:
         raise ValueError("No features available for Isolation Forest training.")
 
+    if len(features) > max_feature_count:
+        raise ValueError(
+            f"Feature count ({len(features)}) exceeds max_feature_count "
+            f"({max_feature_count}). IsolationForest detection quality "
+            f"degrades beyond ~{max_feature_count} features due to feature "
+            f"masking. Pass an explicit `features` list of critical columns "
+            f"or increase `max_feature_count` if you accept the tradeoff."
+        )
+
     logger.info("Training Isolation Forest with %d features", len(features))
 
     zscore_params = _build_zscore_params(field_rule_candidate_df, features)
@@ -197,6 +220,24 @@ def train_isolation_forest(
     train_features = [f for f in features if f in available]
     if not train_features:
         raise ValueError("No training features found in DataFrame.")
+
+    # Reject non-numeric features (strings, dates, etc.).  Auto-selection
+    # already filters to numeric types, but an explicit ``features`` list
+    # may inadvertently include non-numeric columns whose cast("double")
+    # would silently produce nulls.
+    schema_map = {f.name: str(f.dataType).lower() for f in df.schema.fields}
+    _numeric_prefixes = ("int", "long", "short", "byte", "float", "double",
+                         "decimal", "tinyint", "smallint", "bigint")
+    non_numeric = [
+        f for f in train_features
+        if not any(schema_map.get(f, "").startswith(p) for p in _numeric_prefixes)
+    ]
+    if non_numeric:
+        raise ValueError(
+            f"Non-numeric features cannot be used with IsolationForest: "
+            f"{non_numeric}. String and categorical fields are covered by "
+            f"Tier 1–2 column-level and allowed-value-set checks."
+        )
 
     # Build pandas training matrix.
     select_cols = [F.col(c).cast("double").alias(c) for c in train_features]

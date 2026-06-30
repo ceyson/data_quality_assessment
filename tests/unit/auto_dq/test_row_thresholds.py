@@ -8,7 +8,7 @@ class TestBuildRowLevelThresholdTable:
     """Tests for build_row_level_threshold_table."""
 
     def test_returns_dataframe(self, sample_data, sample_rule_candidates):
-        from dq_checks.auto_dq.row_thresholds import build_row_level_threshold_table
+        from auto_dq.row_thresholds import build_row_level_threshold_table
 
         result = build_row_level_threshold_table(
             df=sample_data,
@@ -19,7 +19,7 @@ class TestBuildRowLevelThresholdTable:
         assert result.count() > 0
 
     def test_required_columns(self, sample_data, sample_rule_candidates):
-        from dq_checks.auto_dq.row_thresholds import build_row_level_threshold_table
+        from auto_dq.row_thresholds import build_row_level_threshold_table
 
         result = build_row_level_threshold_table(
             df=sample_data,
@@ -40,7 +40,7 @@ class TestBuildRowLevelThresholdTable:
         assert expected.issubset(set(result.columns))
 
     def test_versioning_columns(self, sample_data, sample_rule_candidates):
-        from dq_checks.auto_dq.row_thresholds import build_row_level_threshold_table
+        from auto_dq.row_thresholds import build_row_level_threshold_table
 
         result = build_row_level_threshold_table(
             df=sample_data,
@@ -52,7 +52,7 @@ class TestBuildRowLevelThresholdTable:
         assert "run_id" in result.columns
 
     def test_excludes_identifiers(self, sample_data, sample_rule_candidates):
-        from dq_checks.auto_dq.row_thresholds import build_row_level_threshold_table
+        from auto_dq.row_thresholds import build_row_level_threshold_table
 
         result = build_row_level_threshold_table(
             df=sample_data,
@@ -65,7 +65,7 @@ class TestBuildRowLevelThresholdTable:
         assert "quarter" not in fields
 
     def test_empty_key_cols_raises(self, sample_data, sample_rule_candidates):
-        from dq_checks.auto_dq.row_thresholds import build_row_level_threshold_table
+        from auto_dq.row_thresholds import build_row_level_threshold_table
 
         with pytest.raises(ValueError, match="key_cols must be non-empty"):
             build_row_level_threshold_table(
@@ -76,7 +76,7 @@ class TestBuildRowLevelThresholdTable:
             )
 
     def test_quarter_windowing(self, sample_data, sample_rule_candidates):
-        from dq_checks.auto_dq.row_thresholds import build_row_level_threshold_table
+        from auto_dq.row_thresholds import build_row_level_threshold_table
 
         result = build_row_level_threshold_table(
             df=sample_data,

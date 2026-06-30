@@ -7,3 +7,6 @@ __pycache__/
 dist/
 build/
 .venv/
+spark-warehouse/
+metastore_db/
+derby.log

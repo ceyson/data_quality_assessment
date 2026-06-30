@@ -8,7 +8,8 @@ class TestBuildFieldRuleCandidateTable:
     """Tests for build_field_rule_candidate_table."""
 
     def test_returns_one_row_per_field(self, sample_rule_candidates, sample_data):
-        n_fields = len(sample_data.columns)
+        # quarter column is excluded (it's the qtr_col, not profiled)
+        n_fields = len(sample_data.columns) - 1
         assert sample_rule_candidates.count() == n_fields
 
     def test_required_flag_columns(self, sample_rule_candidates):
@@ -61,7 +62,7 @@ class TestBuildFieldRuleCandidateTable:
         assert nonneg == 1
 
     def test_quarter_windowing(self, spark, sample_historic_profile):
-        from dq_checks.auto_dq.intuit_rules import build_field_rule_candidate_table
+        from auto_dq.intuit_rules import build_field_rule_candidate_table
 
         result = build_field_rule_candidate_table(
             historic_profile_df=sample_historic_profile,
@@ -75,7 +76,7 @@ class TestCollectAllowedValueSets:
     """Tests for collect_allowed_value_sets."""
 
     def test_returns_low_cardinality_fields(self, spark, sample_data, sample_rule_candidates):
-        from dq_checks.auto_dq.intuit_rules import collect_allowed_value_sets
+        from auto_dq.intuit_rules import collect_allowed_value_sets
 
         avs = collect_allowed_value_sets(
             df=sample_data,
@@ -87,7 +88,7 @@ class TestCollectAllowedValueSets:
         assert "charter_type" in fields
 
     def test_allowed_values_column_exists(self, spark, sample_data, sample_rule_candidates):
-        from dq_checks.auto_dq.intuit_rules import collect_allowed_value_sets
+        from auto_dq.intuit_rules import collect_allowed_value_sets
 
         avs = collect_allowed_value_sets(
             df=sample_data,

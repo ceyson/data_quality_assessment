@@ -1,0 +1,384 @@
+from __future__ import annotations
+
+from pyspark.sql import DataFrame
+from pyspark.sql import functions as F
+
+
+def build_field_rule_candidate_table(
+    historic_profile_df: DataFrame,
+    qtr_col: str,
+    low_cardinality_threshold: int = 10,
+    identifier_distinct_pct_threshold: float = 0.98,
+    require_full_history_for_strict_rules: bool = True,
+) -> DataFrame:
+    """
+    Build a field-level historical summary / rule-candidate table from a quarterly
+    historic profile table.
+
+    Expected input grain:
+        one row per quarter x field
+
+    Expected input columns:
+        qtr_col
+        field
+        field_type
+        row_count
+        non_missing_count
+        non_missing_pct
+        missing_count
+        missing_pct
+        null_count
+        null_pct
+        blank_count
+        blank_pct
+        distinct_count_final
+        distinct_pct
+        zero_count
+        zero_pct
+        min_value
+        max_value
+        mean_value
+        median
+        variance
+        stddev
+        p01, p05, p10, p25, p50, p75, p90, p95, p99
+        iqr
+        min_length
+        max_length
+        avg_length
+
+    Parameters
+    ----------
+    historic_profile_df : DataFrame
+        Output of build_historic_profile_table().
+    qtr_col : str
+        Quarter column name in the historic profile table.
+    low_cardinality_threshold : int
+        Threshold for low-cardinality historical classification.
+    identifier_distinct_pct_threshold : float
+        Threshold for identifier-like classification based on distinct_pct.
+    require_full_history_for_strict_rules : bool
+        If True, strict rules are only set when the field is observed in all quarters
+        found in the historic profile table.
+
+    Returns
+    -------
+    DataFrame
+        One row per field with historical summary metrics and candidate rule flags.
+    """
+    required_cols = {
+        qtr_col,
+        "field",
+        "field_type",
+        "row_count",
+        "non_missing_count",
+        "non_missing_pct",
+        "missing_count",
+        "missing_pct",
+        "null_count",
+        "null_pct",
+        "blank_count",
+        "blank_pct",
+        "distinct_count_final",
+        "distinct_pct",
+        "zero_count",
+        "zero_pct",
+        "min_value",
+        "max_value",
+        "mean_value",
+        "median",
+        "stddev",
+        "p01",
+        "p25",
+        "p50",
+        "p75",
+        "p99",
+        "min_length",
+        "max_length",
+        "avg_length",
+    }
+
+    missing_required = required_cols - set(historic_profile_df.columns)
+    if missing_required:
+        raise ValueError(
+            f"historic_profile_df is missing required columns: {sorted(missing_required)}"
+        )
+
+    total_quarters = historic_profile_df.select(qtr_col).distinct().count()
+
+    summary_df = (
+        historic_profile_df.groupBy("field")
+        .agg(
+            F.first("field_type", ignorenulls=True).alias("field_type"),
+            # coverage
+            F.countDistinct(qtr_col).cast("long").alias("quarters_observed"),
+            # row count context
+            F.min("row_count").cast("long").alias("min_row_count"),
+            F.max("row_count").cast("long").alias("max_row_count"),
+            # completeness counts
+            F.min("null_count").cast("long").alias("min_null_count"),
+            F.max("null_count").cast("long").alias("max_null_count"),
+            F.min("missing_count").cast("long").alias("min_missing_count"),
+            F.max("missing_count").cast("long").alias("max_missing_count"),
+            F.min("blank_count").cast("long").alias("min_blank_count"),
+            F.max("blank_count").cast("long").alias("max_blank_count"),
+            # completeness percentages
+            F.min("null_pct").cast("double").alias("min_null_pct"),
+            F.max("null_pct").cast("double").alias("max_null_pct"),
+            F.avg("null_pct").cast("double").alias("avg_null_pct"),
+            F.min("missing_pct").cast("double").alias("min_missing_pct"),
+            F.max("missing_pct").cast("double").alias("max_missing_pct"),
+            F.avg("missing_pct").cast("double").alias("avg_missing_pct"),
+            F.min("blank_pct").cast("double").alias("min_blank_pct"),
+            F.max("blank_pct").cast("double").alias("max_blank_pct"),
+            F.avg("blank_pct").cast("double").alias("avg_blank_pct"),
+            # zero behavior
+            F.min("zero_count").cast("long").alias("min_zero_count"),
+            F.max("zero_count").cast("long").alias("max_zero_count"),
+            F.min("zero_pct").cast("double").alias("min_zero_pct"),
+            F.max("zero_pct").cast("double").alias("max_zero_pct"),
+            F.avg("zero_pct").cast("double").alias("avg_zero_pct"),
+            # cardinality
+            F.min("distinct_count_final").cast("long").alias("min_distinct_count"),
+            F.max("distinct_count_final").cast("long").alias("max_distinct_count"),
+            F.avg("distinct_count_final").cast("double").alias("avg_distinct_count"),
+            F.min("distinct_pct").cast("double").alias("min_distinct_pct"),
+            F.max("distinct_pct").cast("double").alias("max_distinct_pct"),
+            F.avg("distinct_pct").cast("double").alias("avg_distinct_pct"),
+            # numeric value behavior
+            F.min("min_value").cast("double").alias("historical_min_value"),
+            F.max("max_value").cast("double").alias("historical_max_value"),
+            F.avg("mean_value").cast("double").alias("avg_mean_value"),
+            F.expr("percentile_approx(median, 0.5, 10000)")
+            .cast("double")
+            .alias("median_of_medians"),
+            F.avg("stddev").cast("double").alias("avg_stddev"),
+            F.expr("percentile_approx(stddev, 0.5, 10000)")
+            .cast("double")
+            .alias("median_stddev"),
+            # percentile stability helpers
+            F.avg("p01").cast("double").alias("avg_p01"),
+            F.avg("p25").cast("double").alias("avg_p25"),
+            F.avg("p50").cast("double").alias("avg_p50"),
+            F.avg("p75").cast("double").alias("avg_p75"),
+            F.avg("p99").cast("double").alias("avg_p99"),
+            # string length behavior
+            F.min("min_length").cast("double").alias("historical_min_length"),
+            F.max("max_length").cast("double").alias("historical_max_length"),
+            F.avg("avg_length").cast("double").alias("historical_avg_length"),
+            # event counters across quarters
+            F.sum(F.when(F.col("null_count") > 0, 1).otherwise(0))
+            .cast("long")
+            .alias("quarters_with_nulls"),
+            F.sum(F.when(F.col("missing_count") > 0, 1).otherwise(0))
+            .cast("long")
+            .alias("quarters_with_missing"),
+            F.sum(F.when(F.col("blank_count") > 0, 1).otherwise(0))
+            .cast("long")
+            .alias("quarters_with_blanks"),
+            F.sum(F.when(F.col("zero_count") > 0, 1).otherwise(0))
+            .cast("long")
+            .alias("quarters_with_zeros"),
+            F.sum(F.when(F.col("distinct_count_final") == 1, 1).otherwise(0))
+            .cast("long")
+            .alias("quarters_constant"),
+            F.sum(F.when(F.col("distinct_count_final") <= 2, 1).otherwise(0))
+            .cast("long")
+            .alias("quarters_binary_or_less"),
+            F.sum(
+                F.when(
+                    F.col("distinct_count_final") <= low_cardinality_threshold, 1
+                ).otherwise(0)
+            )
+            .cast("long")
+            .alias("quarters_low_cardinality"),
+            F.sum(F.when(F.col("min_value") < 0, 1).otherwise(0))
+            .cast("long")
+            .alias("quarters_with_negative_values"),
+            F.sum(F.when(F.col("max_value") > 0, 1).otherwise(0))
+            .cast("long")
+            .alias("quarters_with_positive_values"),
+        )
+        .withColumn("total_quarters_in_history", F.lit(total_quarters).cast("long"))
+        .withColumn(
+            "has_full_history",
+            F.col("quarters_observed") == F.col("total_quarters_in_history"),
+        )
+    )
+
+    full_history_guard = (
+        F.col("has_full_history")
+        if require_full_history_for_strict_rules
+        else F.lit(True)
+    )
+
+    numeric_type_flag = F.col("field_type").isin(
+        "tinyint", "smallint", "int", "bigint", "float", "double"
+    ) | F.col("field_type").startswith("decimal")
+
+    rule_df = (
+        summary_df
+        # completeness rule candidates
+        .withColumn(
+            "is_historically_never_null",
+            full_history_guard & (F.col("quarters_with_nulls") == 0),
+        )
+        .withColumn(
+            "is_historically_always_null",
+            full_history_guard
+            & (F.col("quarters_with_nulls") == F.col("quarters_observed")),
+        )
+        .withColumn(
+            "is_historically_never_missing",
+            full_history_guard & (F.col("quarters_with_missing") == 0),
+        )
+        .withColumn(
+            "is_historically_always_missing",
+            full_history_guard
+            & (F.col("quarters_with_missing") == F.col("quarters_observed")),
+        )
+        .withColumn(
+            "is_historically_blank_free",
+            full_history_guard & (F.col("quarters_with_blanks") == 0),
+        )
+        # zero rule candidates
+        .withColumn(
+            "is_historically_never_zero",
+            full_history_guard
+            & numeric_type_flag
+            & (F.col("quarters_with_zeros") == 0),
+        )
+        # cardinality rule candidates
+        .withColumn(
+            "is_constant_historically",
+            full_history_guard
+            & (F.col("quarters_constant") == F.col("quarters_observed")),
+        )
+        .withColumn(
+            "is_binary_historically",
+            full_history_guard
+            & (F.col("quarters_binary_or_less") == F.col("quarters_observed")),
+        )
+        .withColumn(
+            "is_low_cardinality_historically",
+            full_history_guard
+            & (F.col("quarters_low_cardinality") == F.col("quarters_observed")),
+        )
+        .withColumn(
+            "is_identifier_candidate",
+            (F.col("avg_distinct_pct") >= F.lit(identifier_distinct_pct_threshold))
+            & (F.col("max_missing_pct") == 0),
+        )
+        # sign / valence rule candidates
+        .withColumn(
+            "is_always_nonnegative",
+            full_history_guard
+            & F.col("historical_min_value").isNotNull()
+            & (F.col("historical_min_value") >= 0),
+        )
+        .withColumn(
+            "is_always_nonpositive",
+            full_history_guard
+            & F.col("historical_max_value").isNotNull()
+            & (F.col("historical_max_value") <= 0),
+        )
+        .withColumn(
+            "crosses_zero_historically",
+            F.col("historical_min_value").isNotNull()
+            & F.col("historical_max_value").isNotNull()
+            & (F.col("historical_min_value") < 0)
+            & (F.col("historical_max_value") > 0),
+        )
+        # convenience flags for later warning logic
+        .withColumn(
+            "has_stable_missingness_candidate",
+            F.col("max_missing_pct").isNotNull() & (F.col("max_missing_pct") <= 0.05),
+        )
+        .withColumn(
+            "has_stable_zero_rate_candidate",
+            F.col("max_zero_pct").isNotNull() & (F.col("max_zero_pct") <= 0.05),
+        )
+        .withColumn(
+            "has_stable_distinct_count_candidate",
+            F.col("min_distinct_count").isNotNull()
+            & F.col("max_distinct_count").isNotNull()
+            & (F.col("min_distinct_count") == F.col("max_distinct_count")),
+        )
+        .select(
+            "field",
+            "field_type",
+            "quarters_observed",
+            "total_quarters_in_history",
+            "has_full_history",
+            "min_row_count",
+            "max_row_count",
+            "min_null_count",
+            "max_null_count",
+            "min_null_pct",
+            "max_null_pct",
+            "avg_null_pct",
+            "min_missing_count",
+            "max_missing_count",
+            "min_missing_pct",
+            "max_missing_pct",
+            "avg_missing_pct",
+            "min_blank_count",
+            "max_blank_count",
+            "min_blank_pct",
+            "max_blank_pct",
+            "avg_blank_pct",
+            "min_zero_count",
+            "max_zero_count",
+            "min_zero_pct",
+            "max_zero_pct",
+            "avg_zero_pct",
+            "min_distinct_count",
+            "max_distinct_count",
+            "avg_distinct_count",
+            "min_distinct_pct",
+            "max_distinct_pct",
+            "avg_distinct_pct",
+            "historical_min_value",
+            "historical_max_value",
+            "avg_mean_value",
+            "median_of_medians",
+            "avg_stddev",
+            "median_stddev",
+            "avg_p01",
+            "avg_p25",
+            "avg_p50",
+            "avg_p75",
+            "avg_p99",
+            "historical_min_length",
+            "historical_max_length",
+            "historical_avg_length",
+            "quarters_with_nulls",
+            "quarters_with_missing",
+            "quarters_with_blanks",
+            "quarters_with_zeros",
+            "quarters_constant",
+            "quarters_binary_or_less",
+            "quarters_low_cardinality",
+            "quarters_with_negative_values",
+            "quarters_with_positive_values",
+            "is_historically_never_null",
+            "is_historically_always_null",
+            "is_historically_never_missing",
+            "is_historically_always_missing",
+            "is_historically_blank_free",
+            "is_historically_never_zero",
+            "is_constant_historically",
+            "is_binary_historically",
+            "is_low_cardinality_historically",
+            "is_identifier_candidate",
+            "is_always_nonnegative",
+            "is_always_nonpositive",
+            "crosses_zero_historically",
+            "has_stable_missingness_candidate",
+            "has_stable_zero_rate_candidate",
+            "has_stable_distinct_count_candidate",
+        )
+        .orderBy("field")
+    )
+
+    return rule_df

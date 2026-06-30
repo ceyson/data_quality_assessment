@@ -69,24 +69,33 @@ if _HAS_PYSPARK:
         """
         Minimal multi-quarter DataFrame for testing.
 
-        4 quarters × 5 institutions = 20 rows.
-        All fields non-null, no zeros in total_assets, no negatives in total_deposits.
+        4 quarters × 20 institutions = 80 rows.
+        Numeric values are bucketed (groups of 4 institutions share a base
+        value) so that distinct_pct ≈ 25%, well below the 95% identifier
+        threshold.  A small quarter-dependent factor creates non-zero
+        deltas for row_thresholds testing.
+        All fields non-null, no zeros in total_assets, no negatives in
+        total_deposits.
         """
         rows = []
         quarters = ["2024Q1", "2024Q2", "2024Q3", "2024Q4"]
+        qtr_factor = {"2024Q1": 1.00, "2024Q2": 1.02,
+                       "2024Q3": 1.05, "2024Q4": 1.03}
         for qtr in quarters:
-            for inst_id in range(1, 6):
+            qf = qtr_factor[qtr]
+            for inst_id in range(1, 21):
+                bucket = (inst_id - 1) // 4 + 1  # 5 buckets for 20 insts
                 rows.append((
                     inst_id,
                     qtr,
                     f"Bank_{inst_id}",
-                    "National" if inst_id <= 3 else "State Member",
-                    1_000_000.0 * inst_id + 100.0,
-                    800_000.0 * inst_id + 50.0,
-                    600_000.0 * inst_id + 25.0,
-                    50_000.0 * inst_id,
-                    0.12 + inst_id * 0.01,
-                    10 * inst_id,
+                    "National" if inst_id <= 12 else "State Member",
+                    1_000_000.0 * bucket * qf + 100.0,
+                    800_000.0 * bucket * qf + 50.0,
+                    600_000.0 * bucket * qf + 25.0,
+                    50_000.0 * bucket * qf,
+                    0.12 + bucket * 0.01,
+                    10 * bucket,
                 ))
         return spark.createDataFrame(rows, schema=sample_schema)
 

@@ -708,8 +708,9 @@ def run_row_level_checks(
             result_dfs.append(df_rel)
 
         # ── Field-level summary checks ──────────────────────────────
-        if matched_count > 0:
-            changed_summary_dfs = []
+        if matched_count > 0 and nonconstant_fields:
+            # Vectorized: compute changed counts for ALL fields in one agg.
+            change_agg_exprs = [F.count(F.lit(1)).alias("matched_row_count")]
             for c in nonconstant_fields:
                 prior_col = F.col(f"{c}__prior")
                 current_col = F.col(f"{c}__current")
@@ -719,106 +720,114 @@ def run_row_level_checks(
                     F.coalesce(prior_col.cast("string"), F.lit("__NULL__"))
                     != F.coalesce(current_col.cast("string"), F.lit("__NULL__"))
                 )
-                agg_status = F.when(
-                    (F.col("matched_row_count") > 0)
-                    & (
-                        (F.col("changed_row_count") / F.col("matched_row_count"))
-                        >= F.lit(all_rows_changed_threshold)
-                    ),
+                change_agg_exprs.append(
+                    F.sum(F.when(changed_expr, 1).otherwise(0))
+                    .cast("long")
+                    .alias(f"{c}__changed_count")
+                )
+
+            # Single Spark job for all fields
+            change_summary_row = matched_df.agg(*change_agg_exprs)
+
+            # Explode into per-field result rows using struct + array + explode
+            field_structs = []
+            for c in nonconstant_fields:
+                changed_col = F.col(f"{c}__changed_count")
+                matched_col = F.col("matched_row_count")
+                status_expr = F.when(
+                    (matched_col > 0)
+                    & ((changed_col / matched_col) >= F.lit(all_rows_changed_threshold)),
                     F.lit(all_rows_changed_severity),
                 ).otherwise(F.lit("PASS"))
-
-                one = matched_df.agg(
-                    F.count(F.lit(1)).alias("matched_row_count"),
-                    F.sum(F.when(changed_expr, 1).otherwise(0)).alias(
-                        "changed_row_count"
-                    ),
-                ).select(
-                    F.lit(prior_qtr).alias("prior_qtr"),
-                    F.lit(current_qtr).alias("current_qtr"),
-                    *[
-                        F.lit(None).cast(schema_map[k].simpleString()).alias(k)
-                        for k in key_cols
-                    ],
-                    F.lit(c).alias("field"),
-                    F.lit("all_rows_changed_for_field").alias("rule_name"),
-                    F.lit("field_transition_summary").alias("rule_class"),
-                    F.lit("statistical").alias("tier"),
-                    F.lit(all_rows_changed_severity).alias("severity"),
-                    agg_status.alias("status"),
-                    F.col("changed_row_count").cast("string").alias("prior_value"),
-                    F.col("matched_row_count").cast("string").alias("current_value"),
-                    F.lit(str(all_rows_changed_threshold)).alias("threshold"),
-                    F.concat(
-                        F.lit("changed="),
-                        F.col("changed_row_count").cast("string"),
-                        F.lit(", matched="),
-                        F.col("matched_row_count").cast("string"),
-                        F.lit(", rate="),
-                        (
-                            F.col("changed_row_count")
-                            / F.col("matched_row_count")
-                        )
-                        .cast("string"),
-                    ).alias("message"),
-                )
-                changed_summary_dfs.append(one)
-
-            if changed_summary_dfs:
-                df_changed = changed_summary_dfs[0]
-                for other in changed_summary_dfs[1:]:
-                    df_changed = df_changed.unionByName(other)
-                result_dfs.append(
-                    df_changed
-                    if include_passed
-                    else df_changed.filter(F.col("status") != "PASS")
+                field_structs.append(
+                    F.struct(
+                        F.lit(c).alias("field"),
+                        status_expr.alias("status"),
+                        changed_col.cast("string").alias("prior_value"),
+                        matched_col.cast("string").alias("current_value"),
+                        F.concat(
+                            F.lit("changed="),
+                            changed_col.cast("string"),
+                            F.lit(", matched="),
+                            matched_col.cast("string"),
+                            F.lit(", rate="),
+                            (changed_col / matched_col).cast("string"),
+                        ).alias("message"),
+                    )
                 )
 
-            # Degenerate current field.
-            distinct_structs = [
-                F.countDistinct(F.col(c)).alias(f"{c}__distinct_count")
+            df_changed = (
+                change_summary_row.select(
+                    F.explode(F.array(*field_structs)).alias("x")
+                )
+                .select("x.*")
+                .withColumn("prior_qtr", F.lit(prior_qtr))
+                .withColumn("current_qtr", F.lit(current_qtr))
+                .withColumn("rule_name", F.lit("all_rows_changed_for_field"))
+                .withColumn("rule_class", F.lit("field_transition_summary"))
+                .withColumn("tier", F.lit("statistical"))
+                .withColumn("severity", F.lit(all_rows_changed_severity))
+                .withColumn("threshold", F.lit(str(all_rows_changed_threshold)))
+            )
+            for k in key_cols:
+                df_changed = df_changed.withColumn(
+                    k, F.lit(None).cast(schema_map[k].simpleString())
+                )
+
+            result_dfs.append(
+                df_changed
+                if include_passed
+                else df_changed.filter(F.col("status") != "PASS")
+            )
+
+            # Degenerate current field — vectorized single agg + explode.
+            distinct_agg_exprs = [
+                F.approx_count_distinct(F.col(c)).alias(f"{c}__distinct_count")
                 for c in nonconstant_fields
             ]
-            if distinct_structs:
-                current_distincts = current_df.agg(*distinct_structs)
-                degenerate_dfs = []
+            if distinct_agg_exprs:
+                current_distincts = current_df.agg(*distinct_agg_exprs)
+
+                deg_structs = []
                 for c in nonconstant_fields:
                     deg_status = F.when(
                         F.col(f"{c}__distinct_count") == 1,
                         F.lit(degeneracy_severity),
                     ).otherwise(F.lit("PASS"))
-
-                    one = current_distincts.select(
-                        F.lit(prior_qtr).alias("prior_qtr"),
-                        F.lit(current_qtr).alias("current_qtr"),
-                        *[
-                            F.lit(None)
-                            .cast(schema_map[k].simpleString())
-                            .alias(k)
-                            for k in key_cols
-                        ],
-                        F.lit(c).alias("field"),
-                        F.lit("degenerate_current_field").alias("rule_name"),
-                        F.lit("field_transition_summary").alias("rule_class"),
-                        F.lit("statistical").alias("tier"),
-                        F.lit(degeneracy_severity).alias("severity"),
-                        deg_status.alias("status"),
-                        F.lit("historically non-constant").alias("prior_value"),
-                        F.col(f"{c}__distinct_count")
-                        .cast("string")
-                        .alias("current_value"),
-                        F.lit(None).cast("string").alias("threshold"),
-                        F.concat(
-                            F.lit("Current distinct_count="),
-                            F.col(f"{c}__distinct_count").cast("string"),
-                            F.lit(" for historically non-constant field."),
-                        ).alias("message"),
+                    deg_structs.append(
+                        F.struct(
+                            F.lit(c).alias("field"),
+                            deg_status.alias("status"),
+                            F.col(f"{c}__distinct_count")
+                            .cast("string")
+                            .alias("current_value"),
+                            F.concat(
+                                F.lit("Current distinct_count="),
+                                F.col(f"{c}__distinct_count").cast("string"),
+                                F.lit(" for historically non-constant field."),
+                            ).alias("message"),
+                        )
                     )
-                    degenerate_dfs.append(one)
 
-                df_deg = degenerate_dfs[0]
-                for other in degenerate_dfs[1:]:
-                    df_deg = df_deg.unionByName(other)
+                df_deg = (
+                    current_distincts.select(
+                        F.explode(F.array(*deg_structs)).alias("x")
+                    )
+                    .select("x.*")
+                    .withColumn("prior_qtr", F.lit(prior_qtr))
+                    .withColumn("current_qtr", F.lit(current_qtr))
+                    .withColumn("rule_name", F.lit("degenerate_current_field"))
+                    .withColumn("rule_class", F.lit("field_transition_summary"))
+                    .withColumn("tier", F.lit("statistical"))
+                    .withColumn("severity", F.lit(degeneracy_severity))
+                    .withColumn("prior_value", F.lit("historically non-constant"))
+                    .withColumn("threshold", F.lit(None).cast("string"))
+                )
+                for k in key_cols:
+                    df_deg = df_deg.withColumn(
+                        k, F.lit(None).cast(schema_map[k].simpleString())
+                    )
+
                 result_dfs.append(
                     df_deg
                     if include_passed
@@ -830,6 +839,9 @@ def run_row_level_checks(
         for other in result_dfs[1:]:
             results_df = results_df.unionByName(other, allowMissingColumns=True)
 
+        # Break lineage — multiple unioned sub-results create large plans.
+        results_df = results_df.localCheckpoint(eager=True)
+
         # Ensure all output columns exist.
         for col_name in output_cols:
             if col_name not in results_df.columns:
@@ -839,7 +851,7 @@ def run_row_level_checks(
 
         # ── Apply overrides ─────────────────────────────────────────
         if overrides_df is not None:
-            from dq_checks.auto_dq.column_checks import _apply_overrides
+            from auto_dq.column_checks import _apply_overrides
 
             results_df = _apply_overrides(results_df, overrides_df)
 

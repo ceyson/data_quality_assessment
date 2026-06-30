@@ -59,7 +59,7 @@ class TestRuleCatalogDefinitions:
     def test_valid_tiers(self):
         from auto_dq.rule_catalog import _RULE_DEFINITIONS
 
-        valid = {"structural", "statistical", "psi", "ml"}
+        valid = {"structural", "statistical", "distribution", "ml"}
         for defn in _RULE_DEFINITIONS:
             assert defn[2] in valid, (
                 f"Rule '{defn[0]}' has invalid tier '{defn[2]}'"

@@ -8,13 +8,13 @@ class TestBuildFieldRulesManifest:
     """Tests for build_field_rules_manifest."""
 
     def test_returns_dataframe(self, sample_rule_candidates):
-        from dq_checks.auto_dq.rule_manifest import build_field_rules_manifest
+        from auto_dq.rule_manifest import build_field_rules_manifest
 
         manifest = build_field_rules_manifest(sample_rule_candidates)
         assert manifest.count() > 0
 
     def test_required_columns(self, sample_rule_candidates):
-        from dq_checks.auto_dq.rule_manifest import build_field_rules_manifest
+        from auto_dq.rule_manifest import build_field_rules_manifest
 
         manifest = build_field_rules_manifest(sample_rule_candidates)
         expected = {
@@ -30,7 +30,7 @@ class TestBuildFieldRulesManifest:
         assert expected.issubset(set(manifest.columns))
 
     def test_versioning_columns(self, sample_rule_candidates):
-        from dq_checks.auto_dq.rule_manifest import build_field_rules_manifest
+        from auto_dq.rule_manifest import build_field_rules_manifest
 
         manifest = build_field_rules_manifest(
             sample_rule_candidates,
@@ -41,7 +41,7 @@ class TestBuildFieldRulesManifest:
         assert "source_label" in manifest.columns
 
     def test_multiple_rules_per_field(self, sample_rule_candidates):
-        from dq_checks.auto_dq.rule_manifest import build_field_rules_manifest
+        from auto_dq.rule_manifest import build_field_rules_manifest
 
         manifest = build_field_rules_manifest(sample_rule_candidates)
         field_rule_count = (

@@ -13,7 +13,7 @@ from typing import Optional
 from pyspark.sql import DataFrame
 from pyspark.sql import functions as F
 
-from dq_checks.auto_dq.profiler import profile_spark_df
+from auto_dq.profiler import profile_spark_df
 
 logger = logging.getLogger("auto_dq.historic")
 
@@ -202,7 +202,9 @@ def build_historic_profile_table_to_delta(
                 first_write = False
                 logger.info("Wrote quarter %s to %s (mode=%s)", qtr_value, output_table, delta_mode)
 
-            accumulated_dfs.append(qtr_profile)
+            # localCheckpoint breaks lineage — each profile is tiny
+            # (~N_fields rows) so checkpoint cost is negligible.
+            accumulated_dfs.append(qtr_profile.localCheckpoint(eager=True))
 
         finally:
             qtr_slice.unpersist()

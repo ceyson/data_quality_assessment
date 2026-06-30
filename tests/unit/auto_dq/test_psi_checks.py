@@ -8,7 +8,7 @@ class TestComputePsiPerColumn:
     """Tests for compute_psi_per_column."""
 
     def test_returns_dataframe(self, sample_data):
-        from dq_checks.auto_dq.psi_checks import compute_psi_per_column
+        from auto_dq.psi_checks import compute_psi_per_column
 
         baseline = sample_data.filter(F.col("quarter") == "2024Q3")
         current = sample_data.filter(F.col("quarter") == "2024Q4")
@@ -20,7 +20,7 @@ class TestComputePsiPerColumn:
         assert result.count() > 0
 
     def test_required_columns(self, sample_data):
-        from dq_checks.auto_dq.psi_checks import compute_psi_per_column
+        from auto_dq.psi_checks import compute_psi_per_column
 
         baseline = sample_data.filter(F.col("quarter") == "2024Q3")
         current = sample_data.filter(F.col("quarter") == "2024Q4")
@@ -34,7 +34,7 @@ class TestComputePsiPerColumn:
 
     def test_stable_data_low_psi(self, sample_data):
         """Identical distributions should produce low PSI values."""
-        from dq_checks.auto_dq.psi_checks import compute_psi_per_column
+        from auto_dq.psi_checks import compute_psi_per_column
 
         baseline = sample_data.filter(F.col("quarter") == "2024Q3")
         current = sample_data.filter(F.col("quarter") == "2024Q4")
@@ -53,7 +53,7 @@ class TestComputePsiPerColumn:
             assert high_psi / total < 0.5
 
     def test_versioning_columns(self, sample_data):
-        from dq_checks.auto_dq.psi_checks import compute_psi_per_column
+        from auto_dq.psi_checks import compute_psi_per_column
 
         baseline = sample_data.filter(F.col("quarter") == "2024Q3")
         current = sample_data.filter(F.col("quarter") == "2024Q4")
@@ -68,7 +68,7 @@ class TestComputePsiPerColumn:
         assert "qtr" in result.columns
 
     def test_specific_fields(self, sample_data):
-        from dq_checks.auto_dq.psi_checks import compute_psi_per_column
+        from auto_dq.psi_checks import compute_psi_per_column
 
         baseline = sample_data.filter(F.col("quarter") == "2024Q3")
         current = sample_data.filter(F.col("quarter") == "2024Q4")

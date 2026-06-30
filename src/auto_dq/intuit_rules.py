@@ -601,27 +601,28 @@ def collect_allowed_value_sets(
         filtered_df = filtered_df.filter(F.col(qtr_col) <= F.lit(quarter_end))
 
     spark = df.sparkSession
-    result_dfs = []
 
-    for field_name in lc_fields:
-        value_set_df = (
-            filtered_df.select(F.col(field_name).cast("string").alias("_val"))
-            .filter(F.col("_val").isNotNull())
-            .distinct()
-            .limit(max_values_per_field)
+    # Vectorized: unpivot all low-cardinality fields in a single pass,
+    # then groupBy + collect_set to get allowed values per field.
+    # This replaces N separate .collect() calls with 1 Spark job.
+    stack_exprs = ", ".join(
+        f"'{f}', CAST(`{f}` AS STRING)" for f in lc_fields
+    )
+    unpivoted = filtered_df.selectExpr(
+        f"stack({len(lc_fields)}, {stack_exprs}) as (field_name, field_value)"
+    ).filter(F.col("field_value").isNotNull())
+
+    result = (
+        unpivoted.groupBy("field_name")
+        .agg(
+            F.slice(
+                F.sort_array(F.collect_set("field_value")),
+                1, max_values_per_field,
+            ).alias("allowed_values")
         )
-
-        values = [row["_val"] for row in value_set_df.collect()]
-
-        row_df = spark.createDataFrame(
-            [(field_name, values, len(values))],
-            "field string, allowed_values array<string>, value_count long",
-        )
-        result_dfs.append(row_df)
-
-    result = result_dfs[0]
-    for other in result_dfs[1:]:
-        result = result.unionByName(other)
+        .withColumn("value_count", F.size("allowed_values"))
+        .withColumnRenamed("field_name", "field")
+    )
 
     # Stamp versioning columns.
     if run_id is not None:

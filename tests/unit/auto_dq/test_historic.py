@@ -12,7 +12,8 @@ class TestBuildHistoricProfile:
         assert sample_historic_profile.count() > 0
 
     def test_one_row_per_field_per_quarter(self, sample_historic_profile, sample_data):
-        n_fields = len(sample_data.columns)
+        # quarter column is excluded from profiling (it's the qtr_col)
+        n_fields = len(sample_data.columns) - 1
         n_quarters = sample_data.select("quarter").distinct().count()
         assert sample_historic_profile.count() == n_fields * n_quarters
 
@@ -24,7 +25,7 @@ class TestBuildHistoricProfile:
             assert col_name in sample_historic_profile.columns
 
     def test_quarter_windowing(self, spark, sample_data):
-        from dq_checks.auto_dq.historic import build_historic_profile_table_to_delta
+        from auto_dq.historic import build_historic_profile_table_to_delta
 
         result = build_historic_profile_table_to_delta(
             df=sample_data,
@@ -39,7 +40,7 @@ class TestBuildHistoricProfile:
         assert quarters == {"2024Q2", "2024Q3"}
 
     def test_n_recent_quarters(self, spark, sample_data):
-        from dq_checks.auto_dq.historic import build_historic_profile_table_to_delta
+        from auto_dq.historic import build_historic_profile_table_to_delta
 
         result = build_historic_profile_table_to_delta(
             df=sample_data,

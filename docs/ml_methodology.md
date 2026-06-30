@@ -198,6 +198,61 @@ model_artifact = train_isolation_forest(
 
 ---
 
+## Feature Count Constraint
+
+`train_isolation_forest()` enforces a **maximum feature count** (default 500, configurable via `max_feature_count`). This is a deliberate design constraint, not an implementation limitation.
+
+### Why IsolationForest degrades at high dimensions
+
+IsolationForest isolates anomalies via axis-aligned random splits. Each tree has depth ≈ log₂(max_samples) ≈ 8, so each tree examines only **8 random features** out of 2×N columns (features + null flags):
+
+| Feature count | Training columns | P(feature sampled per tree) | Coverage across 100 trees |
+|---------------|------------------|-----------------------------|--------------------------|
+| 50 | 100 | 8.0% | ~100% |
+| 200 | 400 | 2.0% | ~80% |
+| 500 | 1,000 | 0.8% | ~55% |
+| 2,500 | 5,000 | 0.16% | ~15% |
+| 5,000 | 10,000 | 0.08% | ~8% |
+
+At 5,000 features, anomalies localized to a handful of fields go undetected because the random splits almost never select the anomalous features. Signal is diluted by thousands of normal-looking features.
+
+### Recommended practice
+
+**Always pass an explicit `features` list of critical/policy-relevant columns** (typically 50–200) rather than relying on auto-selection from the full feature set. This aligns with operational practice: data quality teams designate a set of critical columns that require ML-assisted monitoring.
+
+```python
+# Correct: explicit critical column set
+model = train_isolation_forest(
+    df=train_data,
+    features=critical_cols,  # e.g., 200 policy-relevant fields
+    ...
+)
+
+# Will raise ValueError if auto-selected features exceed threshold
+model = train_isolation_forest(df=train_data, ...)  # >500 features → error
+```
+
+---
+
+## ML Severity: INFO (Not FAIL/WARN)
+
+All ML anomaly signals carry **INFO** severity by default. They are:
+
+- **Not gate-blocking** — the pipeline does not fail on ML signals.
+- **Not warnings** — they do not require immediate remediation.
+- **Surfaced for human review** — analysts examine SHAP/z-score deviations to determine if a genuine DQ issue exists.
+
+This design reflects the unsupervised nature of the model: it detects statistical deviations in feature patterns, which *may or may not* correspond to actual data quality problems. Deterministic rules (Tier 1–2) handle known DQ patterns; ML signals catch unknown or multivariate patterns that merit investigation.
+
+| Tier | Severity | Gate Impact | Examples |
+|------|----------|-------------|----------|
+| 1 – Structural | FAIL | Blocks pipeline | `historically_never_null`, `duplicate_key` |
+| 2 – Statistical | WARN | Requires review | `mean_drift`, `missing_pct_drift` |
+| 2.5 – Distribution | WARN | Requires review | `psi_drift` |
+| 3 – ML Anomaly | **INFO** | **Human review only** | `ml_isolation_forest` |
+
+---
+
 ## Limitations
 
 - **Unsupervised**: No labeled training data. The model detects statistical deviations, not necessarily data quality issues.
@@ -205,12 +260,63 @@ model_artifact = train_isolation_forest(
 - **Periodic retraining**: The model should be retrained periodically as the data distribution evolves.
 - **Driver memory**: Scoring currently collects data to the driver via `toPandas()`. For datasets exceeding driver memory, consider partitioned scoring or Spark MLlib alternatives.
 - **SHAP compute cost**: TreeExplainer is efficient for tree models but adds overhead proportional to the number of anomalous rows × features.
+- **Feature count ceiling**: IsolationForest is effective up to ~500 features. Beyond that, detection quality degrades (see Feature Count Constraint above).
 
 ---
 
 ## Future Enhancements
 
-1. **Spark MLlib IForest**: Distributed training for very large datasets.
-2. **Ensemble scoring**: Combine IForest with Local Outlier Factor or Autoencoders.
-3. **Drift-aware retraining**: Automatically retrain when PSI signals distribution shift.
-4. **Labeled feedback loop**: Incorporate analyst feedback to tune contamination and threshold.
+### Near-term
+
+1. **Spark MLlib IForest**: Distributed training for very large datasets, eliminating the `toPandas()` memory constraint.
+2. **Drift-aware retraining**: Automatically retrain when PSI signals distribution shift in the underlying data.
+3. **Labeled feedback loop**: Incorporate analyst feedback on ML-flagged rows to tune `anomaly_threshold` and calibrate the INFO→WARN escalation boundary.
+
+### High-Dimensional DQ Detection (5,000+ Features)
+
+When the full feature set reaches thousands of columns, IsolationForest alone is insufficient. The following strategies are under consideration for future implementation:
+
+#### Autoencoder-Based Anomaly Detection
+
+An autoencoder learns a compressed representation of "normal" data and flags rows whose reconstruction error is high — indicating the row doesn't conform to learned patterns.
+
+- **Architecture**: Input (N features) → Encoder (N → 128 → 32) → Decoder (32 → 128 → N) → Reconstruction
+- **Anomaly score**: Per-row mean squared reconstruction error
+- **Per-feature attribution**: The reconstruction error can be decomposed per field — fields with high individual reconstruction error are the likely DQ issues
+- **Why it suits DQ**: Naturally handles thousands of features; the bottleneck layer forces the model to learn dominant patterns; unusual *combinations* of values produce high reconstruction error even when individual values look normal
+- **Training data**: Same historical quarters used by IsolationForest; z-score normalization and null imputation still apply
+- **Severity**: Would remain INFO, consistent with the unsupervised ML tier
+
+```
+Input (5000 features)
+    → Encoder [5000 → 512 → 128 → 32]
+    → Decoder [32 → 128 → 512 → 5000]
+    → Reconstruction error per feature
+    → Flag rows where total error > threshold
+    → Report top-N fields with highest per-field error
+```
+
+#### Domain-Decomposed Ensemble
+
+Train multiple smaller IsolationForest models on semantically grouped feature subsets (e.g., balance sheet fields, income fields, ratio fields), then combine anomaly scores:
+
+- Each sub-model operates within IForest's effective range (~50–200 features)
+- Scores are aggregated (e.g., max or weighted average) to produce a single row-level signal
+- SHAP attribution remains interpretable within each domain
+
+#### PCA + IsolationForest
+
+Reduce 5,000 features to 100–200 principal components, then apply IsolationForest on the compressed representation:
+
+- Captures dominant variance structure; anomalies that deviate from this structure are detectable
+- Loses direct per-field interpretability (SHAP values map to components, not original fields)
+- Can be combined with inverse-transform residuals to recover approximate per-field attribution
+
+### Implementation Priority
+
+| Strategy | Feature Scale | Interpretability | Complexity | Priority |
+|----------|--------------|------------------|------------|----------|
+| IsolationForest (current) | ≤500 critical cols | High (SHAP per field) | Low | ✅ Implemented |
+| Domain-decomposed ensemble | 500–2,000 | High (SHAP per domain) | Medium | Next |
+| Autoencoder | 1,000–10,000+ | Medium (per-field recon error) | Medium | Future |
+| PCA + IForest | 1,000–5,000 | Low (component-level) | Low | Future |

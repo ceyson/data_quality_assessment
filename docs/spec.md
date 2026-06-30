@@ -580,36 +580,88 @@ data_profiling/                              ← project root (repo)
 │           ├── row_checks.py
 │           ├── psi_checks.py
 │           ├── ml_anomaly.py
+│           ├── amendment_detection.py
 │           └── summary.py
 ├── notebooks/
 │   ├── nb_profile_baseline.py
 │   └── nb_score_data.py
 ├── tests/
 │   └── unit/
-│       └── dq_checks/
-│           ├── reconciliation/
-│           │   └── __init__.py
-│           └── auto_dq/
-│               ├── __init__.py
-│               ├── conftest.py
-│               ├── test_profiler.py
-│               ├── test_historic.py
-│               ├── test_intuit_rules.py
-│               ├── test_column_checks.py
-│               ├── test_row_thresholds.py
-│               ├── test_row_checks.py
-│               ├── test_psi_checks.py
-│               └── test_ml_anomaly.py
+│       └── auto_dq/
+│           ├── __init__.py
+│           ├── conftest.py
+│           ├── test_profiler.py
+│           ├── test_historic.py
+│           ├── test_intuit_rules.py
+│           ├── test_column_checks.py
+│           ├── test_row_thresholds.py
+│           ├── test_row_checks.py
+│           ├── test_psi_checks.py
+│           ├── test_pure_logic.py
+│           ├── test_rule_catalog.py
+│           ├── test_rule_manifest.py
+│           ├── test_summary.py
+│           ├── test_amendment_detection.py
+│           └── test_demo.py
 ├── demo/
 │   └── auto_dq/
 │       ├── __init__.py
-│       ├── catalog.py
 │       ├── synthetic_data.py
-│       ├── anomaly_injector.py
-│       └── run_demo.py
+│       ├── injector.py
+│       ├── runner.py
+│       └── scaling_test.py
 └── docs/
     ├── spec.md                              ← this document
     ├── architecture.md
+    ├── demo_guide.md
+    ├── interpretation_guide.md
+    ├── pipeline_gating_guide.md
     ├── rule_catalog.md
-    └── ml_methodology.md
+    ├── ml_methodology.md
+    └── decision_log.md
 ```
+
+---
+
+## Unit Tests
+
+### Running Tests
+
+```bash
+python -m pytest tests/ -q
+```
+
+All tests require PySpark. A session-scoped local SparkSession is shared across tests via `conftest.py`.
+
+### Test Fixtures (`conftest.py`)
+
+The shared fixtures build a realistic test dataset:
+
+- **`sample_data`** — 4 quarters × 20 institutions = 80 rows, 10 fields. Numeric values use bucketed groups (5 distinct per 20 rows = 25% distinct_pct) to ensure they are not mis-flagged as identifiers. Quarter-dependent factors create non-zero deltas for transition checks.
+- **`sample_profile`** — Full profiling of sample_data (all quarters combined).
+- **`sample_historic_profile`** — Quarter-by-quarter profiling.
+- **`sample_rule_candidates`** — Rule candidates derived from historic profile.
+- **`qa_profile_current_qtr`** — Profile of only the current quarter (2024Q4).
+- **`defected_data`** — Sample data with injected nulls, zeros, and blanks in 2024Q4.
+
+### Coverage by Module
+
+| Test File | Module Under Test | Tests | What Is Covered |
+|-----------|------------------|-------|-----------------|
+| `test_profiler.py` | `profiler.py` | Output schema, row counts, completeness metrics, numeric distribution, string length stats, batch consistency, versioning columns |
+| `test_historic.py` | `historic.py` | Row-per-field-per-quarter count, quarter column presence, versioning columns, quarter windowing, n_recent_quarters |
+| `test_intuit_rules.py` | `intuit_rules.py` | One row per field, required flag columns (never_null, never_zero, nonneg, etc.), versioning, identifier detection |
+| `test_column_checks.py` | `column_checks.py` | Output schema, status values (FAIL/WARN/PASS/SKIP), defect detection (null injection, zero injection, blank injection), versioning |
+| `test_row_thresholds.py` | `row_thresholds.py` | Output schema, required columns (p95/p99, warn/fail thresholds), versioning, identifier exclusion, quarter windowing, empty key_cols error |
+| `test_row_checks.py` | `row_checks.py` | Output schema, injected null detection, versioning, tier column, auto quarter detection |
+| `test_psi_checks.py` | `psi_checks.py` | Output schema, PSI metric computation, drift detection |
+| `test_rule_catalog.py` | `rule_catalog.py` | Catalog completeness, rule metadata structure |
+| `test_rule_manifest.py` | `rule_manifest.py` | Manifest explosion from rule candidates, per-field rule rows |
+| `test_pure_logic.py` | `rule_catalog.py` | Valid severities (FAIL/WARN/INFO), valid tiers (structural/statistical/distribution/ml), valid applies_to (column/row/table), unique rule names |
+| `test_summary.py` | `summary.py` | Run summary output, required columns, key completeness report structure, quarter coverage, clean-data baseline |
+| `test_amendment_detection.py` | `amendment_detection.py` | No-change detection, mean change detection, current-quarter exclusion, output columns, empty summary, summary structure |
+| `test_demo.py` | `runner.py` | End-to-end demo execution, artifact keys, gate output |
+
+### Current Status
+
+**111 tests passing**, 0 failures. 29 deprecation warnings (`datetime.utcnow()` in `row_checks.py` and `summary.py` — cosmetic, no functional impact).

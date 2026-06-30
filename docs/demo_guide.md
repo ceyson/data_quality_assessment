@@ -16,9 +16,10 @@ The demo generates synthetic data, injects controlled defects, runs the full DQ 
 
 | File | Purpose |
 |------|---------|
-| `demo/auto_dq/synthetic_data.py` | Generates a multi-period synthetic dataset with ~30 fields per entity |
+| `demo/auto_dq/synthetic_data.py` | Generates a multi-period synthetic dataset with ~32 base fields per entity (extensible via `n_extra_numeric_fields`) |
 | `demo/auto_dq/injector.py` | Injects 10 types of controlled defects into the current period |
 | `demo/auto_dq/runner.py` | Orchestrates the full 14-step pipeline and returns all artifacts |
+| `demo/auto_dq/scaling_test.py` | Scaling benchmark: measures step timings as history quarter count grows |
 | `notebooks/nb_demo.py` | Databricks notebook that runs the demo and displays all outputs |
 
 ---
@@ -48,6 +49,7 @@ results = run_demo(
     spark=spark,
     n_institutions=200,
     n_history_quarters=8,
+    n_extra_numeric_fields=0,  # add extra numeric columns (0 = base 32 fields)
     inject_defects=True,
     run_ml=True,
 )
@@ -136,6 +138,33 @@ results["column_audit"].write.format("delta").mode("append").saveAsTable(
 
 ## Performance Notes
 
-- **Without ML** (~200 entities × 9 periods): ~30–60 seconds on a small cluster.
+- **Without ML** (~200 entities × 9 periods, 32 fields): ~30–60 seconds on a small cluster.
 - **With ML + SHAP**: adds ~30 seconds for training, scoring, and SHAP computation.
 - Data is generated in-memory — no disk I/O until optional Delta persistence.
+
+### Local PySpark (scaling benchmark, 3000 entities, 32 fields)
+
+| Step | 3q | 5q | 7q | 9q | Scaling |
+|------|----|----|----|----|--------|
+| `historic_profile` | 24s | 29s | 44s | 57s | ~linear |
+| `row_thresholds` | 4s | 7s | 10s | 12s | ~linear |
+| `profile_current` | 9s | 9s | 9s | 8s | constant |
+| `column_checks` | 41s | 40s | 41s | 35s | constant |
+| `psi_checks` | 80s | 84s | 86s | 77s | constant |
+| **Wall time** | **190s** | **194s** | **217s** | **214s** | **~constant** |
+
+Only `historic_profile` and `row_thresholds` scale with quarter count (sub-linearly). All check steps are constant-time since they operate only on the current quarter vs. pre-computed summaries.
+
+### Wide table support
+
+- For datasets with >100 columns and >1M total cells, synthetic data generation automatically switches to a **Spark-native path** using `rand()` + Box-Muller transform (avoids py4j serialization overhead).
+- Profiling uses `approx_count_distinct` (not exact) and a `batch_size=50` to keep Catalyst plans manageable on wide tables.
+- Driver memory defaults to **8g** for local mode.
+
+### Running the scaling test
+
+```bash
+python -u demo/auto_dq/scaling_test.py
+```
+
+Results are saved to `scaling_results.json` at the project root.

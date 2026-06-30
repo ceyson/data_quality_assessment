@@ -1,0 +1,74 @@
+{
+  "quarter_counts": [
+    3,
+    5,
+    7,
+    9
+  ],
+  "results": {
+    "3": {
+      "generate_data": 1.4255739000000176,
+      "inject_defects": 3.659623688996362,
+      "historic_profile": 24.31573076100176,
+      "rule_candidates": 2.1335467739991145,
+      "row_thresholds": 4.359348603997205,
+      "allowed_value_sets": 1.2992341049975948,
+      "profile_current": 8.795899090000603,
+      "column_checks": 40.90373813900078,
+      "avs_checks": 1.947233774997585,
+      "row_checks": 11.200044864002848,
+      "psi_checks": 80.15099824700155,
+      "key_completeness": 4.613331847998779,
+      "run_summary": 1.2569026950004627,
+      "WALL": 189.69621515274048
+    },
+    "5": {
+      "generate_data": 0.5460999960050685,
+      "inject_defects": 0.6416534630043316,
+      "historic_profile": 29.253745011999854,
+      "rule_candidates": 1.2289804859974538,
+      "row_thresholds": 6.888315183998202,
+      "allowed_value_sets": 1.0222211400032393,
+      "profile_current": 8.507391012004518,
+      "column_checks": 40.32237429400266,
+      "avs_checks": 1.7785888630023692,
+      "row_checks": 11.345757308998145,
+      "psi_checks": 83.59670564300177,
+      "key_completeness": 4.344314098001632,
+      "run_summary": 0.9366309929973795,
+      "WALL": 193.9669246673584
+    },
+    "7": {
+      "generate_data": 0.716467508005735,
+      "inject_defects": 0.6567124110006262,
+      "historic_profile": 43.997106691000226,
+      "rule_candidates": 1.3908734209981048,
+      "row_thresholds": 10.110511387996667,
+      "allowed_value_sets": 0.9898840869936976,
+      "profile_current": 8.55569403800473,
+      "column_checks": 40.55597337700601,
+      "avs_checks": 1.774727741998504,
+      "row_checks": 12.523725605999061,
+      "psi_checks": 86.1696324259974,
+      "key_completeness": 4.512221031000081,
+      "run_summary": 0.9419871599966427,
+      "WALL": 216.9276204109192
+    },
+    "9": {
+      "generate_data": 1.0237827899982221,
+      "inject_defects": 0.7111442959940177,
+      "historic_profile": 57.121254574994964,
+      "rule_candidates": 1.1176167700032238,
+      "row_thresholds": 11.631972862000111,
+      "allowed_value_sets": 0.9341517680004472,
+      "profile_current": 7.4556846330015105,
+      "column_checks": 34.978552445994865,
+      "avs_checks": 1.6284915299984277,
+      "row_checks": 12.378867831997923,
+      "psi_checks": 77.33831189500052,
+      "key_completeness": 3.9642396359995473,
+      "run_summary": 0.8329504740031553,
+      "WALL": 214.34650707244873
+    }
+  }
+}

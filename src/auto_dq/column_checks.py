@@ -397,6 +397,9 @@ def run_aggregate_profile_checks(
         )
     )
 
+    # Persist joined — it's tiny (one row per field) but read by every rule.
+    joined = joined.persist()
+
     # ── Rule evaluation helper ──────────────────────────────────────
 
     def _make_rule_result(
@@ -875,6 +878,7 @@ def run_aggregate_profile_checks(
     )
 
     # ── Combine all profile-based results ───────────────────────────
+    joined.unpersist()
     results_df = reduce(lambda a, b: a.unionByName(b), rule_results)
 
     # Add schema-level results (new/dropped fields) if any.
@@ -896,6 +900,10 @@ def run_aggregate_profile_checks(
                 F.col("status"),
             )
             results_df = results_df.unionByName(sr_aligned, allowMissingColumns=True)
+
+    # Break lineage — the 15-rule union creates a massive plan (~30 MiB)
+    # that is expensive to serialize and re-derive downstream.
+    results_df = results_df.localCheckpoint(eager=True)
 
     # Ensure tier column exists for profile-based rules.
     if "tier" not in results_df.columns:
@@ -972,58 +980,79 @@ def check_allowed_values(
 
     avs_rows = allowed_value_sets_df.select("field", "allowed_values").collect()
     available_cols = set(current_data_df.columns)
-    result_rows: list[tuple] = []
 
-    for row in avs_rows:
-        field_name = row["field"]
-        allowed_vals = set(row["allowed_values"]) if row["allowed_values"] else set()
+    # Filter to fields that exist in current data and have allowed values.
+    valid_fields = [
+        (row["field"], set(row["allowed_values"]))
+        for row in avs_rows
+        if row["field"] in available_cols and row["allowed_values"]
+    ]
 
-        if field_name not in available_cols or not allowed_vals:
-            continue
-
-        current_vals = set(
-            r["_v"]
-            for r in current_data_df.select(
-                F.col(field_name).cast("string").alias("_v")
-            )
-            .filter(F.col("_v").isNotNull())
-            .distinct()
-            .collect()
-        )
-
-        disallowed = current_vals - allowed_vals
-        if disallowed:
-            sample = sorted(disallowed)[:10]
-            result_rows.append((
-                field_name,
-                "allowed_value_violation",
-                "cardinality",
-                "statistical",
-                "WARN",
-                "WARN",
-                True,
-                True,
-                str(sorted(allowed_vals)[:20]),
-                str(sample),
-                f"Field '{field_name}' contains {len(disallowed)} disallowed value(s): {sample}",
-            ))
-
-    if not result_rows:
-        return spark.createDataFrame(
+    if not valid_fields:
+        result = spark.createDataFrame(
             [],
             "field string, rule_name string, rule_class string, tier string, "
             "severity string, status string, is_applicable boolean, "
             "is_triggered boolean, historical_value string, "
             "current_value string, message string",
         )
+    else:
+        # Vectorized: unpivot all AVS fields in a single pass, then compare.
+        field_names = [f for f, _ in valid_fields]
+        stack_exprs = ", ".join(
+            f"'{f}', CAST(`{f}` AS STRING)" for f in field_names
+        )
+        current_distinct = (
+            current_data_df.selectExpr(
+                f"stack({len(field_names)}, {stack_exprs}) as (field_name, field_value)"
+            )
+            .filter(F.col("field_value").isNotNull())
+            .groupBy("field_name")
+            .agg(F.collect_set("field_value").alias("current_values"))
+        )
 
-    result = spark.createDataFrame(
-        result_rows,
-        "field string, rule_name string, rule_class string, tier string, "
-        "severity string, status string, is_applicable boolean, "
-        "is_triggered boolean, historical_value string, "
-        "current_value string, message string",
-    )
+        # Build allowed values lookup as a DataFrame for the join.
+        allowed_lookup = spark.createDataFrame(
+            [(f, sorted(vals)[:100]) for f, vals in valid_fields],
+            "field_name string, allowed_values array<string>",
+        )
+
+        # Join and compute disallowed values using array_except.
+        violations_df = (
+            current_distinct.join(allowed_lookup, on="field_name", how="inner")
+            .withColumn(
+                "disallowed",
+                F.array_except(F.col("current_values"), F.col("allowed_values")),
+            )
+            .filter(F.size("disallowed") > 0)
+            .select(
+                F.col("field_name").alias("field"),
+                F.lit("allowed_value_violation").alias("rule_name"),
+                F.lit("cardinality").alias("rule_class"),
+                F.lit("statistical").alias("tier"),
+                F.lit("WARN").alias("severity"),
+                F.lit("WARN").alias("status"),
+                F.lit(True).alias("is_applicable"),
+                F.lit(True).alias("is_triggered"),
+                F.slice(
+                    F.sort_array(F.col("allowed_values")), 1, 20
+                ).cast("string").alias("historical_value"),
+                F.slice(
+                    F.sort_array(F.col("disallowed")), 1, 10
+                ).cast("string").alias("current_value"),
+                F.concat(
+                    F.lit("Field '"),
+                    F.col("field_name"),
+                    F.lit("' contains "),
+                    F.size("disallowed").cast("string"),
+                    F.lit(" disallowed value(s): "),
+                    F.slice(
+                        F.sort_array(F.col("disallowed")), 1, 10
+                    ).cast("string"),
+                ).alias("message"),
+            )
+        )
+        result = violations_df
 
     # Stamp metadata.
     result = result.withColumn(
@@ -1038,5 +1067,5 @@ def check_allowed_values(
     if dataset_label is not None:
         result = result.withColumn("dataset_label", F.lit(dataset_label))
 
-    logger.info("Allowed value checks complete: %d violations found", len(result_rows))
+    logger.info("Allowed value checks complete")
     return result
